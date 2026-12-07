@@ -28,6 +28,9 @@ jobs:
         run: |
           mkdir -p dist
           cp index.html app.js parser.worker.js zip.js styles.css icon.svg manifest.webmanifest sw.js dist/
+          build_id=$(sha256sum dist/{index.html,app.js,parser.worker.js,zip.js,styles.css,icon.svg,manifest.webmanifest,sw.js} | sha256sum | cut -d " " -f 1)
+          sed -i "s/CHATGPTBACKUP_BUILD_ID/$build_id/" dist/sw.js
+          node --check dist/sw.js
           touch dist/.nojekyll
       - name: Configure Pages
         uses: actions/configure-pages@v5

@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Privacy-first static ChatGPT archive viewer",
   "scripts": {
-    "check": "node --check app.js && node --check parser.worker.js && node --check zip.js",
-    "test": "node tests/engine.test.mjs && node tests/zip-import.test.mjs && node tests/link-render.test.mjs"
+    "check": "node --check app.js && node --check parser.worker.js && node --check zip.js && node --check sw.js",
+    "test": "node tests/engine.test.mjs && node tests/zip-import.test.mjs && node tests/link-render.test.mjs && node tests/update-worker.test.mjs"
   }
 }
