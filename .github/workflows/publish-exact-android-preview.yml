@@ -1,0 +1,36 @@
+name: Publish exact Android preview
+on:
+  push:
+    branches: [publish/verified-preview-20261211]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  promote:
+    if: github.repository == 'marcusdhaynes/ChatGPTBackup'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SRC: c65a729bfb6bc70226dcafce918d0c24a4cf007b
+      RUN: "48790597684"
+      ARTIFACT: "16524523681"
+      INNER: ChatGPTBackup-Android-Preview.apk
+      FILE: ChatGPTBackup-Android-Preview.apk
+      EXPECT: 880ed31a267cff5927abf2a8dc5ec1e8afa9c3173cc99c278766bf8b7243b13b
+      TAG: preview-apk-20261211-c65a729bfb
+    steps:
+      - name: Publish only the qualified bytes
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$repo/actions/runs/$RUN" --jq .head_sha)" = "$SRC"
+          test "$(gh api "repos/$repo/actions/runs/$RUN" --jq .conclusion)" = success
+          test "$(gh api "repos/$repo/actions/artifacts/$ARTIFACT" --jq .workflow_run.id)" = "$RUN"
+          gh api "repos/$repo/actions/artifacts/$ARTIFACT/zip" > candidate.zip
+          test "$(zipinfo -1 candidate.zip | grep -Fxc "$INNER")" = 1
+          unzip -p candidate.zip "$INNER" > "$FILE"
+          printf '%s  %s\n' "$EXPECT" "$FILE" | sha256sum --check --strict
+          printf '%s  %s\n' "$EXPECT" "$FILE" > SHA256SUMS.txt
+          gh release create "$TAG" "$FILE" SHA256SUMS.txt -R "$repo" --target "$SRC" --prerelease --latest=false --title "Android preview (December 11, 2026)" --notes "Separately installable Android preview (com.somniel.chatgptbackup.preview). Not a Play Store or in-place update build. Offline install and archive UI launch verified. Archive parsing also passed browser-side fixture tests; Android document selection was not end-to-end qualified. Exact qualification: https://github.com/$repo/actions/runs/$RUN . SHA-256: $EXPECT."
