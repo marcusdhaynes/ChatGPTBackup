@@ -1,0 +1,45 @@
+name: ChatGPT Backup offline durable Android signing lab
+on:
+  push:
+    branches: [verify/android-durable-lab]
+permissions:
+  contents: read
+jobs:
+  archive-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+      - run: node --test tests/*.test.mjs
+      - run: bash android-preview/build.sh "$RUNNER_TEMP/archive-preview"
+      - name: Build disposable tested baseline and successor
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/durable"
+          mkdir -p "$root"
+          trap 'rm -f "$root/fixture.jks"' EXIT
+          keytool -genkeypair -keystore "$root/fixture.jks" -storepass android-fixture -keypass android-fixture -alias fixture -dname "CN=Disposable CI Fixture" -keyalg RSA -keysize 2048 -validity 3
+          export DURABLE_FIXTURE_KEY="$root/fixture.jks"
+          cp "$RUNNER_TEMP/archive-preview/ChatGPTBackup-Android-Preview.apk" "$root/preview.apk"
+          bash android-durable/build.sh fixture baseline 1 "$root/v1"
+          DURABLE_BASELINE_APK="$root/v1/app.apk" bash android-durable/build.sh fixture update 2 "$root/v2"
+      - name: Allow emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-android-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@b530d96654c385303d652368551fb075bc2f0b6b
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: bash android-preview/smoke.sh && bash android-durable/qualification.sh
