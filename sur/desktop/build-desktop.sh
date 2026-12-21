@@ -33,4 +33,4 @@ rm -rf "$D"; ls -l sur/desktop/dist/
 # --- Artifact verification: green CI must mean the app is IN the zip. ---
 # Zip entry names use '/' on every OS (zipfile), Windows included.
 if python3 --version >/dev/null 2>&1; then PY=python3; else PY=python; fi
-"$PY" sur/tools/verify-artifact.py zip "$D.zip" --require '/chatgptbackup-sur(\.exe)?$' --require '/bundled/index\.html$' --require '/bundled/bundled-release\.json$' --forbid '/bundled/sw\.js$'
+MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL="*" "$PY" sur/tools/verify-artifact.py zip "$D.zip" --require '/chatgptbackup-sur(\.exe)?$' --require '/bundled/index\.html$' --require '/bundled/bundled-release\.json$' --forbid '/bundled/sw\.js$'
