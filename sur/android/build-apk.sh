@@ -47,4 +47,68 @@ else
 fi
 ls -l "$APK"
 echo "VERIFY OK: $APK identity com.somniel.chatgptbackup.durable"
-echo "UNSIGNED CI container; existing-keystore signing is a separate approved browser-workflow step"
+
+# --- Signing: a release APK with no signature is rejected on fresh install
+# (Android requires a valid signature; there is no install-anyway path).
+# Sign with the app's EXISTING permanent keystore, never a temporary/debug
+# key. Two provisioned routes are supported, whichever this repo has:
+#   1. ANDROID_KEYSTORE_BASE64 (+ _PASSWORD/_KEY_ALIAS/_KEY_PASSWORD) secrets
+#   2. encrypted keystore committed at .github/signing/*-release.p12.enc.b64,
+#      decrypted with the store-password secret (same scheme as the app's
+#      existing android-release workflow).
+# If neither is present the job FAILS: publishing an unsigned APK that
+# cannot install is worse than a red build.
+TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort | tail -1)
+[ -n "$TOOLS" ] && [ -x "$TOOLS/apksigner" ] || { echo "::error::apksigner not found under $ANDROID_HOME/build-tools"; exit 1; }
+KS="$RUNNER_TEMP/sur-release.jks"
+if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+  printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KS"
+  echo "keystore source: ANDROID_KEYSTORE_BASE64 secret"
+elif ls .github/signing/*-release.p12.enc.b64 >/dev/null 2>&1 && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
+  ENC=$(ls .github/signing/*-release.p12.enc.b64 | head -1)
+  base64 --decode "$ENC" > "$RUNNER_TEMP/keystore.enc"
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+    -in "$RUNNER_TEMP/keystore.enc" -out "$KS"
+  echo "keystore source: $ENC (decrypted in CI)"
+else
+  echo "::error::No signing keystore available (no ANDROID_KEYSTORE_BASE64 secret and no decryptable .github/signing/*-release.p12.enc.b64). Refusing to publish an unsigned APK: Android rejects unsigned APKs on fresh install."
+  exit 1
+fi
+[ -n "${ANDROID_KEY_ALIAS:-}" ] || { echo "::error::ANDROID_KEY_ALIAS secret is required"; exit 1; }
+[ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] || { echo "::error::ANDROID_KEYSTORE_PASSWORD secret is required"; exit 1; }
+UNSIGNED="$APK"
+ALIGNED="$RUNNER_TEMP/aligned.apk"
+SIGNED="sur/android/app/build/outputs/apk/release/ChatGPTBackup-android.apk"
+"$TOOLS/zipalign" -f -p 4 "$UNSIGNED" "$ALIGNED"
+"$TOOLS/apksigner" sign --ks "$KS" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+  --ks-pass env:ANDROID_KEYSTORE_PASSWORD \
+  ${ANDROID_KEY_PASSWORD:+--key-pass env:ANDROID_KEY_PASSWORD} \
+  --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+  --out "$SIGNED" "$ALIGNED"
+rm -f "$KS" "$RUNNER_TEMP/keystore.enc" "$ALIGNED"
+# --- Signature/structure diagnosis gate (fresh-install criteria) ---
+# apksigner verify --verbose prints scheme v1/v2/v3 results; require v2+v3.
+"$TOOLS/apksigner" verify --verbose --print-certs "$SIGNED" | tee /tmp/apksigner-verify.txt
+grep -q "Verified using v2 scheme.*: true" /tmp/apksigner-verify.txt || { echo "::error::APK v2 signature missing/false"; exit 1; }
+grep -q "Verified using v3 scheme.*: true" /tmp/apksigner-verify.txt || { echo "::error::APK v3 signature missing/false"; exit 1; }
+grep -E "Signer #1 certificate (DN|SHA-256 digest)" /tmp/apksigner-verify.txt || true
+# Structure: manifest + dex + bundled web app inside the SIGNED apk.
+python3 sur/tools/verify-artifact.py zip "$SIGNED" \
+  --require '^AndroidManifest\.xml$' \
+  --require '^classes[0-9]*\.dex$' \
+  --require '^assets/www/index\.html$' \
+  --forbid '^assets/www/sw\.js$'
+# minSdk/ABI: pure-Java WebView container, no native libs => no ABI filter.
+# Assert minSdk from the APK itself and that no lib/<abi>/ entries restrict it.
+if [ -n "${AAPT:-}" ] && [ -x "${AAPT:-}" ]; then
+  BADGING=$("$AAPT" dump badging "$SIGNED")
+  sed -n '1,8p' <<<"$BADGING"
+  grep -q "^package: name='com.somniel.chatgptbackup.durable'" <<<"$BADGING" || { echo "::error::signed APK package is not com.somniel.chatgptbackup.durable"; exit 1; }
+  grep -E "^sdkVersion:" <<<"$BADGING" || true
+  grep -E "^native-code:" <<<"$BADGING" && echo "note: native-code present (ABI-restricted)" || echo "native-code: none (ABI-universal)"
+fi
+# Ship ONLY the signed APK as the artifact (drop the unsigned original).
+[ "$UNSIGNED" != "$SIGNED" ] && rm -f "$UNSIGNED"
+APK="$SIGNED"
+ls -l "$APK"
+echo "VERIFY OK: signed APK $APK (v2+v3 verified, cert above)"

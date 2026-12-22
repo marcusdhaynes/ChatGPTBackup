@@ -10,9 +10,8 @@ fn main() {
   tauri::Builder::default()
     .setup(|app| {
       let root = app.path().app_data_dir()?.join("sur");
-      let bundled: serde_json::Value = std::fs::read(
-          app.path().resource_dir()?.join("bundled/bundled-release.json"))
-        .ok().and_then(|d| serde_json::from_slice(&d).ok())
+      let bundled: serde_json::Value = embedded("bundled-release.json")
+        .and_then(|d| serde_json::from_slice(&d).ok())
         .unwrap_or(serde_json::json!({"releaseId":"","buildNumber":0}));
       let mut s = sur::Sur::open(root,
         bundled["releaseId"].as_str().unwrap_or(""),
@@ -32,8 +31,7 @@ fn main() {
           let id = st.get("provisional").and_then(|v| v.as_str())
             .or_else(|| st["current"].as_str())?;
           std::fs::read(d.join("sur/slots").join(id).join(path)).ok() })
-        .or_else(|| ctx.app_handle().path().resource_dir().ok()
-          .and_then(|d| std::fs::read(d.join("bundled").join(path)).ok()));
+        .or_else(|| embedded(path));
       match data {
         Some(d) => tauri::http::Response::builder()
           .header("Content-Type", mime(path)).body(d).unwrap(),
@@ -52,3 +50,16 @@ fn mime(p:&str)->&'static str{ if p.ends_with(".html"){"text/html"}
 // step: Tauri command health_ok invoked only from sur:// origin + timeout rollback
 // in setup. Flagged in RESULTS as desktop TODO before ship, not faked.
 static _UNUSED: Mutex<()> = Mutex::new(());
+
+// Universal bundle embedded in the binary at build time (single-file
+// portable; no bundled/ folder next to the exe). build-desktop.sh zips
+// sur/desktop-tauri/bundled/ to src-tauri/bundled.zip before compiling.
+static BUNDLED_ZIP: &[u8] = include_bytes!("../bundled.zip");
+fn embedded(path: &str) -> Option<Vec<u8>> {
+  use std::io::Read;
+  let mut zip = zip::ZipArchive::new(std::io::Cursor::new(BUNDLED_ZIP)).ok()?;
+  let mut entry = zip.by_name(path).ok()?;
+  let mut data = Vec::new();
+  entry.read_to_end(&mut data).ok()?;
+  Some(data)
+}

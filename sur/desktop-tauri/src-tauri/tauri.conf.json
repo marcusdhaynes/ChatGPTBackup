@@ -21,9 +21,6 @@
   "icon": [
    "icons/icon.png"
   ],
-  "resources": {
-   "../bundled": "bundled"
-  },
   "windows": {
    "webviewInstallMode": {
     "type": "downloadBootstrapper"

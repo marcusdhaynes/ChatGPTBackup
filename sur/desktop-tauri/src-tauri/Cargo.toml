@@ -10,5 +10,6 @@ p256={version="0.13",features=["ecdsa","pkcs8"]}
 sha2="0.10"
 base64="0.22"
 ureq={version="2",features=["tls","gzip"]}
+zip={version="2",default-features=false,features=["deflate"]}
 [build-dependencies]
 tauri-build={version="2",features=[]}
