@@ -122,13 +122,17 @@ if [ "$MODE" = "rebuild" ]; then
   done
   [ -n "$RUN_ID" ] || { echo "error: dispatched run never appeared" >&2; exit 1; }
   echo "waiting for run $RUN_ID"
-  gh run watch "$RUN_ID" --repo "$REPO" --exit-status --interval 20
+  gh run watch "$RUN_ID" --repo "$REPO" --interval 20 || true  # optional macOS/iOS failure must not block publish
   MODE="run"
 fi
 if [ "$MODE" = "latest" ]; then
   RUN_ID="$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --branch "$TARGET" \
     --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
-  [ -n "$RUN_ID" ] || { echo "error: no successful $WORKFLOW run on $TARGET" >&2; exit 1; }
+  if [ -z "$RUN_ID" ]; then
+    RUN_ID="$(gh run list --repo "$REPO" --workflow "$WORKFLOW" --branch "$TARGET" \
+      --status completed --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+  fi
+  [ -n "$RUN_ID" ] || { echo "error: no completed $WORKFLOW run on $TARGET" >&2; exit 1; }
   echo "latest successful run: $RUN_ID"
   MODE="run"
 fi
@@ -215,6 +219,32 @@ for entry in "${entries[@]}"; do
   echo "asset: $(basename "$dest")"
 done
 [ "${#ASSETS[@]}" -gt 0 ] || { echo "error: nothing to publish" >&2; exit 1; }
+
+# --- required-assets gate: macOS/iOS optional, never block publish;
+# signed Android APK + single Windows .exe + bundle required. ---
+have_android=0; have_windows=0; have_bundle=0
+for dest in "${ASSETS[@]}"; do
+  case "$(basename "$dest")" in
+    *-android.apk) have_android=1 ;;
+    *-windows*.exe) have_windows=1 ;;
+    *-bundle.tar.gz|*-bundle.zip) have_bundle=1 ;;
+  esac
+done
+[ "$SIGNED_ANDROID" = "1" ] || { echo "error: signed_android required (unsigned APKs do not install)" >&2; exit 1; }
+[ "$have_android" = "1" ] || { echo "error: required signed Android APK asset missing; refusing to publish" >&2; exit 1; }
+[ "$have_windows" = "1" ] || { echo "error: required single Windows .exe asset missing; refusing to publish" >&2; exit 1; }
+[ "$have_bundle" = "1" ] || { echo "error: required universal bundle asset missing; refusing to publish" >&2; exit 1; }
+for dest in "${ASSETS[@]}"; do
+  case "$(basename "$dest")" in
+    *-android-unsigned.apk|*-android.apk.zip) echo "error: refusing unsigned/zipped Android asset: $dest" >&2; exit 1;;
+    *-windows*.zip) echo "error: refusing zipped Windows asset (must be single .exe): $dest" >&2; exit 1;;
+    *-windows*.exe)
+      sz=$(stat -c%s "$dest" 2>/dev/null || stat -f%z "$dest")
+      [ "$sz" -gt 1000000 ] || { echo "error: Windows .exe too small ($sz bytes): $dest" >&2; exit 1; }
+      head -c2 "$dest" | grep -q '^MZ' || { echo "error: Windows asset is not a PE: $dest" >&2; exit 1; };;
+  esac
+done
+echo "required assets present (signed android + single windows exe + bundle); macOS/iOS optional"
 
 # --- checksums + notes --------------------------------------------------------
 (cd "$OUT_DIR" && sha256sum -- "${ASSETS[@]##*/}" > SHA256SUMS && sha256sum -c SHA256SUMS)
