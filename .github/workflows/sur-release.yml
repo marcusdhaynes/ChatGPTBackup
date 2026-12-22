@@ -31,9 +31,9 @@ on:
         type: string
         default: "ChatGPTBackup"
       signed_android:
-        description: "Android APK is signed (Pheme only)"
+        description: "Android APK is signed with the existing permanent keystore (build-apk.sh fails if unsigned; apksigner v2/v3 verified in CI)"
         type: boolean
-        default: false
+        default: true
       target:
         description: "Branch the tag is created from / runs are taken from"
         type: string
