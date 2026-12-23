@@ -171,11 +171,12 @@ label_of() {
 }
 
 ext_of() { # preserve double extensions like .tar.gz
-  case "$1" in
+  local filename="${1##*/}"
+  case "$filename" in
     *.tar.gz) printf '.tar.gz' ;;
     *.tar.xz) printf '.tar.xz' ;;
     *.tar.bz2) printf '.tar.bz2' ;;
-    *.*) printf '.%s' "${1##*.}" ;;
+    *.*) printf '.%s' "${filename##*.}" ;;
     *) printf '' ;;
   esac
 }
