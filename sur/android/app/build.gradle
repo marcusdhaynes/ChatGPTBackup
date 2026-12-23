@@ -13,13 +13,20 @@ android {
         targetSdk 35
         versionCode surVersionCode
         versionName '1.0.0'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         buildConfigField 'String', 'BUNDLED_RELEASE_ID', '"' + bundledReleaseId + '"'
         buildConfigField 'int', 'BUNDLED_BUILD', bundledBuild
     }
-    buildTypes { release { minifyEnabled false } }
+    buildTypes { debug { applicationIdSuffix '.fixture' }; release { minifyEnabled false } }
     buildFeatures { buildConfig true }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'androidx.test:core:1.6.1'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
 }
