@@ -95,7 +95,7 @@ grep -E "Signer #1 certificate (DN|SHA-256 digest)" /tmp/apksigner-verify.txt ||
 # Permanent-cert identity gate: digest must equal the provisioned var
 # (same var android-release.yml asserts). Missing var = provisioning gap.
 [ -n "${ANDROID_CERT_SHA256:-}" ] || { echo "::error::ANDROID_CERT_SHA256 var not provisioned (see sur-matrix.yml mapping); refusing to publish unverified-cert APK"; exit 1; }
-DIGEST=$(grep -oE "Signer #1 certificate SHA-256 digest: [0-9a-fA-F:]+" /tmp/apksigner-verify.txt | head -1 | sed 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f')
+DIGEST=$(grep -oE "certificate SHA-256 digest: [0-9a-fA-F:]+" /tmp/apksigner-verify.txt | sed 's/.*: //' | tr -d ':' | tr 'A-F' 'a-f' | sort -u)
 WANT=$(printf '%s' "$ANDROID_CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')
 [ "$DIGEST" = "$WANT" ] || { echo "::error::APK cert SHA-256 does not match permanent cert var"; exit 1; }
 echo "cert SHA-256 matches permanent keystore var"
@@ -118,4 +118,5 @@ fi
 [ "$UNSIGNED" != "$SIGNED" ] && rm -f "$UNSIGNED"
 APK="$SIGNED"
 ls -l "$APK"
+"$TOOLS/zipalign" -c -p 4 "$SIGNED"
 echo "VERIFY OK: signed APK $APK (v2+v3 verified, cert above)"
