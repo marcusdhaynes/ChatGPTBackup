@@ -7,6 +7,7 @@ import java.io.*; import java.util.*;
 public class MainActivity extends Activity {
   private WebView web; private SurUpdater sur; private final Handler h=new Handler(Looper.getMainLooper());
   private ValueCallback<Uri[]> picker;
+  private boolean healthScheduled;
   @Override protected void onCreate(Bundle b){ super.onCreate(b);
     sur=new SurUpdater(this); sur.onBoot();
     web=new WebView(this); setContentView(web);
@@ -27,19 +28,29 @@ public class MainActivity extends Activity {
         File slot=sur.activeSlot();
         try{ if(slot!=null){ File f=new File(slot,path.substring(1));
             if(f.getCanonicalPath().startsWith(slot.getCanonicalPath()+File.separator)&&f.isFile())
-              return resp(mime(path),new FileInputStream(f)); }
+              return resp(mime(path),new FileInputStream(f));
+            return new WebResourceResponse("text/plain",null,404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0])); }
           return resp(mime(path),getAssets().open("www"+path));
         }catch(Exception e){ return new WebResourceResponse("text/plain",null,404,"Not Found",Collections.emptyMap(),new ByteArrayInputStream(new byte[0])); } }
-      @Override public void onPageFinished(WebView v,String u){ if(sur.provisional()) scheduleHealth(); }
+      @Override public void onPageFinished(WebView v,String u){ if(sur.provisional()&&u.startsWith("https://chatgptbackup.sur/")) scheduleHealth(); }
     });
     boolean tv=(getResources().getConfiguration().uiMode&Configuration.UI_MODE_TYPE_MASK)==Configuration.UI_MODE_TYPE_TELEVISION;
     web.loadUrl("https://chatgptbackup.sur/index.html"+(tv?"?sur-tv=1":""));
     sur.checkAsync(); }
   @Override protected void onActivityResult(int q,int c,Intent d){ super.onActivityResult(q,c,d);
     if(q==42&&picker!=null){ picker.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(c,d)); picker=null; } }
-  void scheduleHealth(){ h.postDelayed(()->web.evaluateJavascript(
-      "(document.readyState!=='loading'&&!!document.body&&document.body.children.length>0)",ok->{
-        if("true".equals(ok)) sur.healthOk(); else { sur.rollback(); web.reload(); } }),Math.min(sur.healthTimeoutMs(),8000)); }
+  void scheduleHealth(){
+    if(healthScheduled||!sur.provisional())return;
+    healthScheduled=true;
+    h.postDelayed(()->{
+      healthScheduled=false;
+      if(isDestroyed()||!sur.provisional())return;
+      web.evaluateJavascript("(location.origin==='https://chatgptbackup.sur'&&document.readyState!=='loading'&&!!document.body&&document.body.children.length>0)",ok->{
+        if(isDestroyed()||!sur.provisional())return;
+        if("true".equals(ok))sur.healthOk();else{web.stopLoading();sur.rollback();web.reload();}
+      });
+    },Math.min(sur.healthTimeoutMs(),8000));
+  }
   @Override protected void onResume(){ super.onResume(); if(sur!=null) sur.checkAsync(); }
   static WebResourceResponse resp(String m,InputStream in){ return new WebResourceResponse(m,"utf-8",in); }
   static String mime(String p){ String x=p.toLowerCase();
