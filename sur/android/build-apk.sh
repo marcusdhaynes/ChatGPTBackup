@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -uo pipefail
 exec > >(tee /tmp/sur-android.log) 2>&1
-set -ex
+set -e
 on_exit(){ c=$?; sleep 1; if [ $c -ne 0 ]; then python3 -c "import pathlib; t=pathlib.Path('/tmp/sur-android.log').read_text(errors='ignore'); i=t.find('* What went wrong:'); seg=t[i:i+1800] if i>=0 else t[-1800:]; print('::error::'+seg.replace('%','%25').replace(chr(13),'').replace(chr(10),'%0A'))"; fi; }
 trap on_exit EXIT
 cd "$(dirname "$0")/../.."
@@ -67,7 +67,7 @@ if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
 elif ls .github/signing/*-release.p12.enc.b64 >/dev/null 2>&1 && [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ]; then
   ENC=$(ls .github/signing/*-release.p12.enc.b64 | head -1)
   base64 --decode "$ENC" > "$RUNNER_TEMP/keystore.enc"
-  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "pass:$ANDROID_KEYSTORE_PASSWORD" \
+  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass env:ANDROID_KEYSTORE_PASSWORD \
     -in "$RUNNER_TEMP/keystore.enc" -out "$KS"
   echo "keystore source: $ENC (decrypted in CI)"
 else
