@@ -24,6 +24,7 @@ jobs:
   android:
     needs: bundle
     runs-on: ubuntu-24.04
+    environment: android-signing  # signing secrets are environment-scoped in this repo
     steps:
       - uses: actions/checkout@v4
         with: {fetch-depth: 0}
@@ -31,10 +32,10 @@ jobs:
         with: {name: sur-bundle, path: sur/dist}
       - run: bash sur/android/build-apk.sh
         env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_SIGNING_STORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_SIGNING_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_SIGNING_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ vars.ANDROID_SIGNER_SHA256 }}
       - uses: actions/upload-artifact@v4
         with:
           name: sur-android-apk
@@ -46,10 +47,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: ubuntu-24.04, artifact: sur-linux}
-          - {os: macos-latest, artifact: sur-macos}
-          - {os: windows-2022, artifact: sur-windows}
+          - {os: ubuntu-24.04, artifact: sur-linux, optional: false}
+          - {os: macos-latest, artifact: sur-macos, optional: true}
+          - {os: windows-2022, artifact: sur-windows, optional: false}
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.optional }}  # macOS optional: never blocks publish
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
