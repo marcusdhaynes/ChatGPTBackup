@@ -1,0 +1,74 @@
+name: Audit exact held ChatGPTBackup Windows factory (draft proposal only)
+on:
+  push:
+    branches: [verify/windows-factory-release-held]
+    paths: ['scripts/audit-held-windows-factory.ps1','docs/ChatGPTBackup-Windows-factory-release-notes.md','.github/workflows/windows-factory-release-held.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  audit:
+    runs-on: windows-2022
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Independently verify immutable original artifact and both exact qualified workflow results
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/audit-held-windows-factory.ps1 -OutputDir "$env:RUNNER_TEMP/verified-factory"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ChatGPTBackup-Windows-held-audit-evidence-only
+          path: ${{ runner.temp }}/verified-factory/audit.json
+          retention-days: 3
+          if-no-files-found: error
+      - name: Remove extracted executable; original held artifact remains immutable
+        if: always()
+        shell: pwsh
+        run: Remove-Item "$env:RUNNER_TEMP/verified-factory" -Recurse -Force -ErrorAction SilentlyContinue
+  draft-release-proposal:
+    # Hard-disabled until root reviews and approves a separate exact branch change.
+    # Even after explicit approval, this proposes a DRAFT only, never public publish.
+    if: ${{ false }}
+    needs: audit
+    runs-on: windows-2022
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Revalidate exact artifact and absence of reserved release or tag immediately before draft
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./scripts/audit-held-windows-factory.ps1 -OutputDir "$env:RUNNER_TEMP/verified-factory"
+      - name: Create only a distinct non-latest unsigned Windows DRAFT (not executable in held workflow)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REPOSITORY -ne 'marcusdhaynes/ChatGPTBackup' -or $env:GITHUB_REF -ne 'refs/heads/verify/windows-factory-release-held'){throw 'Held branch only'}
+          $tag='windows-factory-v1.0.0-ff05320'
+          $exe="$env:RUNNER_TEMP/verified-factory/ChatGPTBackup-Windows-x64-UNSIGNED-portable.exe"
+          $hash='4f9350906b38685e5a4faab52483b4115e82a711fdd7e18fa4040c65288e2ed1'
+          if((Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash -or (Get-Item $exe).Length -ne 72006068){throw 'Exact artifact drift'}
+          gh release create $tag "$exe" "$exe.sha256" --repo marcusdhaynes/ChatGPTBackup --target ff05320e823817c6dd9094910c7a08240cc7de63 --title "ChatGPTBackup Windows x64 — unsigned portable factory" --notes-file docs/ChatGPTBackup-Windows-factory-release-notes.md --draft --latest=false
+          if($LASTEXITCODE -ne 0){throw 'Draft creation failed; never overwrite or retry blindly'}
+          $draft=gh release view $tag --repo marcusdhaynes/ChatGPTBackup --json isDraft,isPrerelease,tagName,targetCommitish,assets
+          if($LASTEXITCODE -ne 0){throw 'Draft metadata unavailable'}
+          $d=$draft|ConvertFrom-Json
+          if(-not $d.isDraft -or $d.isPrerelease -or $d.tagName -ne $tag -or $d.targetCommitish -ne 'ff05320e823817c6dd9094910c7a08240cc7de63'){throw 'Draft provenance mismatch; stop, not public'}
+          $a=@($d.assets|Where-Object {$_.name -eq 'ChatGPTBackup-Windows-x64-UNSIGNED-portable.exe'})
+          if($a.Count -ne 1 -or $a[0].size -ne 72006068){throw 'Draft asset mismatch; stop, not public'}
+          Write-Host 'DRAFT ONLY verified; separate explicit owner/root approval and public live verification required before publish'
+      - if: always()
+        shell: pwsh
+        run: Remove-Item "$env:RUNNER_TEMP/verified-factory" -Recurse -Force -ErrorAction SilentlyContinue
