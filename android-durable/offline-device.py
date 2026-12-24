@@ -52,32 +52,39 @@ def wait_text(label,timeout=60,scroll=False):
   time.sleep(.5)
  print("UI at text failure:",[(n.get("text"),n.get("content-desc"),n.get("bounds")) for n in nodes() if n.get("text") or n.get("content-desc")])
  raise AssertionError("Missing UI text "+label)
-def choose_file():
- if click(INPUT,timeout=5,required=False):return
- def root_file():
-  if click(INPUT,timeout=2,required=False):return True
-  for label in ["Downloads","Download"]:
-   if click(label,timeout=2,required=False) and click(INPUT,timeout=4,required=False):return True
-  return False
- if root_file():return
- for label in ["Show roots","Open navigation drawer","Navigate up","Browse"]:
-  if click(label,timeout=2,required=False) and root_file():return
- for n in nodes():
-  if n.get("class") not in ["android.widget.ImageButton","android.widget.Button","android.widget.ImageView"]:continue
-  if not n.get("package","").endswith("documentsui"):continue
-  try:x,y=map(int,center(n))
-  except ValueError:continue
-  if x<250 and y<550:
-   adb("shell","input","tap",*center(n))
-   if root_file():return
- adb("shell","input","swipe","10","900","650","900","350")
- if root_file():return
- raise AssertionError("System document picker could not select synthetic fixture")
+def choose_file(pkg):
+ # Walk only the observed local system picker. Do not assume tapping a file
+ # immediately completes an ACTION_OPEN_DOCUMENT multi-select result.
+ until=time.monotonic()+75; actions=0
+ while time.monotonic()<until and actions<18:
+  try:
+   visible_nodes=[n for n in nodes() if visible(n)]
+   docs=[n for n in visible_nodes if n.get("package","").endswith("documentsui")]
+   if not docs:
+    if any(n.get("package")==pkg for n in visible_nodes):return
+    time.sleep(1);continue
+   chosen=None
+   # After selection, the actual confirm button has priority.
+   for label in ["Open","OPEN","Select","SELECT","Open selected files"]:
+    chosen=next((n for n in docs if label in (n.get("text"),n.get("content-desc")) and n.get("clickable")=="true"),None)
+    if chosen is not None:break
+   if chosen is None:
+    chosen=next((n for n in docs if n.get("text")==INPUT or n.get("content-desc")==INPUT),None)
+   if chosen is None:
+    for label in ["Downloads","Download","Show roots","Open navigation drawer","Navigate up","Browse"]:
+     chosen=next((n for n in docs if label in (n.get("text"),n.get("content-desc"))),None)
+     if chosen is not None:break
+   if chosen is not None:
+    print("picker action",chosen.get("text"),chosen.get("content-desc"),chosen.get("bounds"))
+    adb("shell","input","tap",*center(chosen));actions+=1;time.sleep(1.5);continue
+   time.sleep(1)
+  except (subprocess.CalledProcessError,RuntimeError,ET.ParseError,ValueError):time.sleep(1)
+ print("picker unresolved:",[(n.get("text"),n.get("content-desc"),n.get("bounds")) for n in nodes() if n.get("text") or n.get("content-desc")])
+ raise AssertionError("System local file picker did not return to app")
 def import_and_view(pkg):
  assert "Status: ok" in adb("shell","am","start","-W","-n",pkg+"/"+ACTIVITY)
  click(["Open ZIP / File","Open an archive","Choose an archive to import"])
- choose_file()
- click(["Open","Select"],timeout=8,required=False)
+ choose_file(pkg)
  wait_text(TITLE)
  # The title must open the actual chat, not merely a card/snippet.
  click(TITLE)
