@@ -72,7 +72,9 @@ try{
  ps("Set-Clipboard -Value 'fixture-before-copy'");
  await click('#copy-chat');
  const expected='Synthetic Alpha Archive\n\n[user]\nAlpha marker: offline import only.\n\n[assistant]\nSynthetic reply bytes.\n\n';
- await until(()=>ps("[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-Clipboard -Raw)))")===Buffer.from(expected,'utf8').toString('base64'),'exact clipboard export bytes');
+ const clipboard=()=>Buffer.from(ps("[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((Get-Clipboard -Raw)))"),'base64').toString('utf8');
+ try{await until(()=>{const actual=clipboard();return actual===expected||actual===expected.replace(/\n/g,'\r\n')},'exact clipboard export bytes (LF or Windows CRLF convention)')}
+ catch(e){console.log('Synthetic clipboard diagnostic',JSON.stringify(clipboard()),JSON.stringify(await evaluate("document.querySelector('#toast').textContent")));throw e}
  console.log('PASS exact synthetic local JSON import, search, conversation render, clipboard UTF-8 export bytes');
  // No remote activity: fetch rejected by CSP, navigation denied natively. Invalid reserved domain, no real service.
  assert.equal(await evaluate("fetch('https://offline-test.invalid/no-data').then(()=>false,()=>true)"),true);
