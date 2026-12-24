@@ -55,14 +55,15 @@ def wait_text(label,timeout=60,scroll=False):
 def choose_file(pkg):
  # Walk only the observed local system picker. Do not assume tapping a file
  # immediately completes an ACTION_OPEN_DOCUMENT multi-select result.
- until=time.monotonic()+75; actions=0
+ until=time.monotonic()+75; actions=0; seen_picker=False
  while time.monotonic()<until and actions<18:
   try:
    visible_nodes=[n for n in nodes() if visible(n)]
    docs=[n for n in visible_nodes if n.get("package","").endswith("documentsui")]
    if not docs:
-    if any(n.get("package")==pkg for n in visible_nodes):return
+    if seen_picker and any(n.get("package")==pkg for n in visible_nodes):return
     time.sleep(1);continue
+   seen_picker=True
    chosen=None
    # After selection, the actual confirm button has priority.
    for label in ["Open","OPEN","Select","SELECT","Open selected files"]:
