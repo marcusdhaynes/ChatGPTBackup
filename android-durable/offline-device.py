@@ -10,7 +10,10 @@ ASSISTANT="Fixture offline answer beta"
 INPUT="conversations-fixture.json"
 OUTPUT="ChatGPTBackup-conversation.txt"
 def adb(*args,check=True):
- return subprocess.run(["adb",*args],check=check,capture_output=True,text=True).stdout
+ result=subprocess.run(["adb",*args],capture_output=True,text=True)
+ if check and result.returncode:
+  raise RuntimeError("adb "+str(args)+": "+result.stderr.strip()+" "+result.stdout.strip())
+ return result.stdout
 def nodes():
  adb("shell","uiautomator","dump","/sdcard/chatbackup-test-ui.xml")
  return list(ET.fromstring(adb("shell","cat","/sdcard/chatbackup-test-ui.xml")).iter("node"))
@@ -82,13 +85,25 @@ for p in [OFFICIAL,FIXTURE]:assert "package:" not in adb("shell","pm","path",p,c
 adb("shell","cmd","connectivity","airplane-mode","enable");adb("shell","svc","wifi","disable");adb("shell","svc","data","disable")
 assert adb("shell","settings","get","global","airplane_mode_on").strip()=="1"
 assert adb("shell","settings","get","global","wifi_on").strip()=="0"
+assert "Success" in adb("install",sys.argv[1])
+adb("shell","input","keyevent","82",check=False)
 fixture=json.dumps([{"id":"never-real-fixture","title":TITLE,"messages":[{"role":"user","content":{"parts":[USER]}},{"role":"assistant","content":{"parts":[ASSISTANT]}}]}]).encode()
 with tempfile.TemporaryDirectory() as td:
  source=pathlib.Path(td)/INPUT;source.write_bytes(fixture)
- adb("shell","mkdir","-p","/sdcard/Download")
- adb("push",str(source),"/sdcard/Download/"+INPUT)
+ # The boot-complete broadcast precedes emulated external-storage mount on
+ # some runner images. Install baseline first (offline, not launched), then
+ # bounded wait for user storage. No permissions or app changes.
+ pushed=False
+ for i in range(20):
+  result=subprocess.run(["adb","shell","ls","-ld","/sdcard/Download"],capture_output=True,text=True)
+  if result.returncode!=0:adb("shell","mkdir","-p","/sdcard/Download",check=False)
+  result=subprocess.run(["adb","push",str(source),"/sdcard/Download/"+INPUT],capture_output=True,text=True)
+  if result.returncode==0:pushed=True;break
+  print("synthetic transfer retry",i,result.stderr.strip(),result.stdout.strip())
+  time.sleep(2)
+ assert pushed,"emulator external storage not ready"
  adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+INPUT,check=False)
- assert "Success" in adb("install",sys.argv[1]);import_and_view(OFFICIAL)
+ import_and_view(OFFICIAL)
  print("PASS exact official v23 synthetic archive import and conversation view offline")
  adb("shell","am","force-stop",OFFICIAL)
  assert "Success" in adb("install",sys.argv[2]);original=first(FIXTURE);import_and_view(FIXTURE)
