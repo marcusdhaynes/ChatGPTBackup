@@ -18,14 +18,21 @@ def nodes():
  adb("shell","uiautomator","dump","/sdcard/chatbackup-test-ui.xml")
  return list(ET.fromstring(adb("shell","cat","/sdcard/chatbackup-test-ui.xml")).iter("node"))
 def center(n):
- x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds","")));return str((x1+x2)//2),str((y1+y2)//2)
+ x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds","")))
+ if x2<=x1 or y2<=y1: raise ValueError("hidden node")
+ return str((x1+x2)//2),str((y1+y2)//2)
+def visible(n):
+ try:center(n);return True
+ except ValueError:return False
 def click(labels,timeout=25,required=True):
  if isinstance(labels,str): labels=[labels]
  until=time.monotonic()+timeout
  while time.monotonic()<until:
   try:
    for n in nodes():
-    if n.get("text") in labels or n.get("content-desc") in labels:
+    if not visible(n):continue
+    labels_text=(n.get("text") or "",n.get("content-desc") or "")
+    if any(v in labels for v in labels_text) or (TITLE in labels and any(TITLE in v for v in labels_text)):
      adb("shell","input","tap",*center(n));return True
   except (subprocess.CalledProcessError,RuntimeError,ET.ParseError,ValueError): pass
   time.sleep(.5)
@@ -37,7 +44,7 @@ def wait_text(label,timeout=60,scroll=False):
  until=time.monotonic()+timeout; attempts=0
  while time.monotonic()<until:
   try:
-   if any(label in (n.get("text") or "") or label in (n.get("content-desc") or "") for n in nodes()):return
+   if any(visible(n) and (label in (n.get("text") or "") or label in (n.get("content-desc") or "")) for n in nodes()):return
   except (subprocess.CalledProcessError,RuntimeError,ET.ParseError,ValueError):pass
   attempts+=1
   if scroll and attempts%3==0:
@@ -125,6 +132,7 @@ with tempfile.TemporaryDirectory() as td:
  original_check=pathlib.Path(td)/"original-check.json";adb("pull","/sdcard/Download/"+INPUT,str(original_check))
  assert original_check.read_bytes()==fixture
  import_and_view(FIXTURE)
+ adb("shell","input","swipe","550","700","550","1900","400",check=False)
  click("Save conversation as local text")
  click(["Save","SAVE"],timeout=25)
  saved_file()
