@@ -1,53 +1,12 @@
 name: ChatGPTBackup offline passive content fixture
 on:
   push:
-    branches: [verify/offline-passive-content]
+    branches: [verify/offline-passive-device-retry]
 permissions:
   contents: read
+  actions: read
 jobs:
-  build-fixture:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with: {persist-credentials: false}
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
-        with: {ref: '42a4670a101dfa4ba54662d29eb459088afca58c',path: 'baseline-source',persist-credentials: false}
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
-        with: {node-version: '24'}
-      - uses: actions/setup-java@v5
-        with: {distribution: temurin, java-version: '21'}
-      - uses: android-actions/setup-android@v4
-        with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
-      - name: Existing archive regressions plus pure passive verifier
-        run: |
-          npm run check
-          npm test
-          mkdir /tmp/passive-fixture
-          javac -d /tmp/passive-fixture android-preview/PassiveContent.java android-durable/PassiveContentFixture.java
-          java -cp /tmp/passive-fixture com.somniel.chatgptbackup.preview.PassiveContentFixture
-      - name: Build separate disposable fixture APKs only (no production signer)
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/durable-fixture"
-          mkdir -p "$root"
-          trap 'rm -f "$root/fixture.jks"' EXIT
-          keytool -genkeypair -keystore "$root/fixture.jks" -storepass android-fixture -keypass android-fixture -alias fixture -dname "CN=Disposable CI Fixture" -keyalg RSA -keysize 2048 -validity 3
-          export DURABLE_FIXTURE_KEY="$root/fixture.jks"
-          (cd baseline-source && bash android-durable/build.sh fixture baseline 1 "$root/v1")
-          DURABLE_BASELINE_APK="$root/v1/app.apk" bash android-durable/build.sh fixture update 2 "$root/v2"
-          mkdir fixture-output
-          cp "$root/v1/app.apk" fixture-output/disposable-fixture-v1.apk
-          cp "$root/v2/app.apk" fixture-output/disposable-fixture-v2.apk
-          (cd fixture-output && sha256sum *.apk > SHA256SUMS)
-      - uses: actions/upload-artifact@v4
-        with:
-          name: chatgptbackup-disposable-fixtures-not-release
-          path: fixture-output/
-          retention-days: 3
-          if-no-files-found: error
   emulator:
-    needs: build-fixture
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     strategy:
@@ -58,7 +17,12 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: {persist-credentials: false}
       - uses: actions/download-artifact@v4
-        with: {name: chatgptbackup-disposable-fixtures-not-release,path: fixture-output}
+        with:
+          name: chatgptbackup-disposable-fixtures-not-release
+          path: fixture-output
+          run-id: 51495238826
+          repository: marcusdhaynes/ChatGPTBackup
+          github-token: ${{ github.token }}
       - uses: android-actions/setup-android@v4
         with: {packages: 'platform-tools platforms;android-35 build-tools;35.0.0'}
       - name: Verify exact official baseline and fixture-only permissions
