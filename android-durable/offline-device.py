@@ -92,7 +92,7 @@ with tempfile.TemporaryDirectory() as td:
  print("PASS exact official v23 synthetic archive import and conversation view offline")
  adb("shell","am","force-stop",OFFICIAL)
  assert "Success" in adb("install",sys.argv[2]);original=first(FIXTURE);import_and_view(FIXTURE)
- adb("shell","run-as",FIXTURE,"sh","-c","mkdir -p files; echo retained-synthetic > files/test-marker")
+ adb("shell",f"run-as {FIXTURE} sh -c 'mkdir -p files; echo retained-synthetic > files/test-marker'")
  adb("shell","am","force-stop",FIXTURE)
  assert "Success" in adb("install","-r",sys.argv[3])
  assert first(FIXTURE)==original,"fixture firstInstallTime changed"
