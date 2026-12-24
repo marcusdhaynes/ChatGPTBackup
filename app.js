@@ -231,9 +231,21 @@ function renderMessages(reset=false){if(reset){if(scrollObserver)scrollObserver.
   scrollObserver=new IntersectionObserver(entries=>{if(entries.some(x=>x.isIntersecting)){scrollObserver.disconnect();renderMessages()}},{root:$('chat-scroll'),rootMargin:'1100px'});scrollObserver.observe(b);
  }
 }
-async function copyChat(){if(!state.selected)return;let text=`${state.summary.get(state.selected)?.title||'Conversation'}\n\n`;
+function conversationText(){if(!state.selected)return "";let text=`${state.summary.get(state.selected)?.title||'Conversation'}\n\n`;
  for(const m of state.messages){text+=`[${m.role}${m.timestamp?' · '+friendlyTime(m.timestamp):''}]\n`;for(const p of m.parts)text+=p.kind==='text'?p.text+'\n':`[${p.type.toUpperCase()} ${p.name} — ${findAsset(p.ref,p.name)?'available':'missing'}]\n`;text+='\n'}
- try{await navigator.clipboard.writeText(text);toast('Conversation copied to clipboard.')}catch{toast('Clipboard permission unavailable.')}}
+ return text;}
+async function copyChat(){const text=conversationText();if(!text)return;try{await navigator.clipboard.writeText(text);toast('Conversation copied to clipboard.')}catch{toast('Clipboard permission unavailable.')}}
+let archiveExportPort=null;
+window.addEventListener('message',event=>{
+ if(event.data!=='archive-export-port-v1'||event.ports?.length!==1||archiveExportPort)return;
+ archiveExportPort=event.ports[0];$('save-chat-native').hidden=false;
+});
+$('save-chat-native').onclick=()=>{
+ if(!archiveExportPort)return;
+ const text=conversationText();if(!text)return;
+ if(new TextEncoder().encode(text).length>1024*1024){toast('Text export exceeds 1 MiB');return;}
+ archiveExportPort.postMessage(JSON.stringify({kind:'save-conversation-text',text}));
+};
 function enterLibrary(){if(!state.summary.size){show('welcome');return}state.selected=null;show('library');renderSidebar();query();toggleSidebar(false)}
 function openPicker(){if(state.loading)return;$('file-input').click()}
 for(const id of ['new-import','top-import','library-settings'])$(id).addEventListener('click',openPicker);
