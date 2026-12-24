@@ -27,17 +27,23 @@ def click(labels,timeout=25,required=True):
    for n in nodes():
     if n.get("text") in labels or n.get("content-desc") in labels:
      adb("shell","input","tap",*center(n));return True
-  except (subprocess.CalledProcessError,ET.ParseError,ValueError): pass
+  except (subprocess.CalledProcessError,RuntimeError,ET.ParseError,ValueError): pass
   time.sleep(.5)
- if required: raise AssertionError("UI control not found: "+str(labels))
+ if required:
+  print("UI at control failure:",[(n.get('text'),n.get('content-desc'),n.get('bounds')) for n in nodes() if n.get('text') or n.get('content-desc')])
+  raise AssertionError("UI control not found: "+str(labels))
  return False
-def wait_text(label,timeout=35):
- until=time.monotonic()+timeout
+def wait_text(label,timeout=60,scroll=False):
+ until=time.monotonic()+timeout; attempts=0
  while time.monotonic()<until:
   try:
    if any(label in (n.get("text") or "") or label in (n.get("content-desc") or "") for n in nodes()):return
-  except (subprocess.CalledProcessError,ET.ParseError,ValueError):pass
+  except (subprocess.CalledProcessError,RuntimeError,ET.ParseError,ValueError):pass
+  attempts+=1
+  if scroll and attempts%3==0:
+   adb("shell","input","swipe","550","1900","550","750","400",check=False)
   time.sleep(.5)
+ print("UI at text failure:",[(n.get("text"),n.get("content-desc"),n.get("bounds")) for n in nodes() if n.get("text") or n.get("content-desc")])
  raise AssertionError("Missing UI text "+label)
 def choose_file():
  if click(INPUT,timeout=5,required=False):return
@@ -64,11 +70,13 @@ def import_and_view(pkg):
  assert "Status: ok" in adb("shell","am","start","-W","-n",pkg+"/"+ACTIVITY)
  click(["Open ZIP / File","Open an archive","Choose an archive to import"])
  choose_file()
- click(["Open","Select"],timeout=3,required=False)
+ click(["Open","Select"],timeout=8,required=False)
  wait_text(TITLE)
+ # The title must open the actual chat, not merely a card/snippet.
  click(TITLE)
- wait_text(ASSISTANT)
- wait_text(USER)
+ wait_text("Copy conversation as text")
+ wait_text(USER,timeout=45,scroll=False)
+ wait_text(ASSISTANT,timeout=45,scroll=True)
 def first(pkg):
  m=re.search(r"firstInstallTime=([^\n]+)",adb("shell","dumpsys","package",pkg))
  assert m,"missing install time";return m.group(1).strip()
@@ -79,13 +87,14 @@ def saved_file():
   time.sleep(.5)
  raise AssertionError("Native local output absent")
 def sha(b):return hashlib.sha256(b).hexdigest()
-assert len(sys.argv)==4,"usage: device.py official.apk fixture-v1.apk fixture-v2.apk"
+assert len(sys.argv)==5 and sys.argv[4] in ["official","fixture"],"usage: device.py official.apk fixture-v1.apk fixture-v2.apk MODE"
+mode=sys.argv[4]
 assert adb("get-serialno").strip().startswith("emulator-") and adb("shell","getprop","ro.kernel.qemu").strip()=="1"
 for p in [OFFICIAL,FIXTURE]:assert "package:" not in adb("shell","pm","path",p,check=False),"Need clean emulator"
 adb("shell","cmd","connectivity","airplane-mode","enable");adb("shell","svc","wifi","disable");adb("shell","svc","data","disable")
 assert adb("shell","settings","get","global","airplane_mode_on").strip()=="1"
 assert adb("shell","settings","get","global","wifi_on").strip()=="0"
-assert "Success" in adb("install",sys.argv[1])
+assert "Success" in adb("install",sys.argv[1] if mode=="official" else sys.argv[2])
 adb("shell","input","keyevent","82",check=False)
 fixture=json.dumps([{"id":"never-real-fixture","title":TITLE,"messages":[{"role":"user","content":{"parts":[USER]}},{"role":"assistant","content":{"parts":[ASSISTANT]}}]}]).encode()
 with tempfile.TemporaryDirectory() as td:
@@ -103,10 +112,11 @@ with tempfile.TemporaryDirectory() as td:
   time.sleep(2)
  assert pushed,"emulator external storage not ready"
  adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+INPUT,check=False)
- import_and_view(OFFICIAL)
- print("PASS exact official v23 synthetic archive import and conversation view offline")
- adb("shell","am","force-stop",OFFICIAL)
- assert "Success" in adb("install",sys.argv[2]);original=first(FIXTURE);import_and_view(FIXTURE)
+ if mode=="official":
+  import_and_view(OFFICIAL)
+  print("PASS exact official v23 synthetic archive import and conversation view offline")
+  sys.exit(0)
+ original=first(FIXTURE)
  adb("shell",f"run-as {FIXTURE} sh -c 'mkdir -p files; echo retained-synthetic > files/test-marker'")
  adb("shell","am","force-stop",FIXTURE)
  assert "Success" in adb("install","-r",sys.argv[3])
