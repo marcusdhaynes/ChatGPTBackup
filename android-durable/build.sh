@@ -30,7 +30,7 @@ if sys.argv[3]=='fixture':app.set(p('debuggable'),'true')
 T.write(sys.argv[4],encoding='utf-8',xml_declaration=True)
 PY
   local api="$sdk/platforms/android-35/android.jar"
-  javac -encoding UTF-8 -source 8 -target 8 -classpath "$api" -d "$tmp/classes" android-preview/MainActivity.java
+  javac -encoding UTF-8 -source 8 -target 8 -classpath "$api" -d "$tmp/classes" android-preview/MainActivity.java android-preview/PassiveContent.java
   "$bt/d8" --min-api 24 --lib "$api" --output "$tmp/dex" $(find "$tmp/classes" -name '*.class')
   "$bt/aapt2" link -I "$api" --manifest "$tmp/manifest.xml" -A "$tmp/assets" -o "$tmp/input.apk"
   (cd "$tmp/dex"; zip -q -j "$tmp/input.apk" classes.dex)
