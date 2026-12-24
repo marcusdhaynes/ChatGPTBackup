@@ -55,6 +55,10 @@ function closePreview(){
  const script=`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $root=[Windows.Automation.AutomationElement]::RootElement; $cond=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,${proc.pid}); $wins=$root.FindAll([Windows.Automation.TreeScope]::Children,$cond); foreach($w in $wins){if($w.Current.Name -eq 'Local archive attachment'){try{($w.GetCurrentPattern([Windows.Automation.WindowPattern]::Pattern)).Close()}catch{}}}`;
  ps(script);
 }
+function inspectWindows(){
+ const script=`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $root=[Windows.Automation.AutomationElement]::RootElement; $pc=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,${proc.pid}); $wins=$root.FindAll([Windows.Automation.TreeScope]::Children,$pc); foreach($w in $wins){Write-Output ('WINDOW '+$w.Current.Name+' class='+$w.Current.ClassName+' id='+$w.Current.AutomationId); if($w.Current.ControlType.ProgrammaticName -eq 'ControlType.Window'){foreach($n in $w.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)){if($n.Current.ControlType.ProgrammaticName -in @('ControlType.Edit','ControlType.Button','ControlType.ComboBox','ControlType.Window')){Write-Output ($n.Current.ControlType.ProgrammaticName+' name='+$n.Current.Name+' id='+$n.Current.AutomationId+' class='+$n.Current.ClassName)}}}}`;
+ try{console.log('Native UI diagnostic (synthetic fixture only)',ps(script).slice(0,5000))}catch(e){console.log('Native UI diagnostics failed',e.message.slice(0,200))}
+}
 function saveDialog(){
  const literal=savePath.replace(/'/g,"''");
  const script=`Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $root=[Windows.Automation.AutomationElement]::RootElement; $pc=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty,${proc.pid}); $wins=$root.FindAll([Windows.Automation.TreeScope]::Children,$pc); $d=$wins | Where-Object {$_.Current.Name -eq 'Save As'} | Select-Object -First 1; if(-not $d){exit 2}; $id=[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::AutomationIdProperty,'1001'); $e=$d.FindFirst([Windows.Automation.TreeScope]::Descendants,$id); if(-not $e){exit 3}; ($e.GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern)).SetValue('${literal}'); $b=$d.FindFirst([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::NameProperty,'Save')); if(-not $b){exit 4}; ($b.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern)).Invoke(); 'SAVE_AS_INVOKED'`;
@@ -93,7 +97,7 @@ try{
  console.log('PASS real native local blob image preview');
  // Binary MIME is a harmless local blob, triggers real native Save As. Use only this test dir.
  await click(main,'button[aria-label="Open file: fixture-bytes.bin"]');
- await until(()=>saveDialog(),'native local blob Save As dialog');
+ try{await until(()=>saveDialog(),'native local blob Save As dialog')}catch(e){inspectWindows();throw e}
  await until(()=>fs.existsSync(savePath)&&fs.statSync(savePath).size===binaryBytes.length,'local save written');
  assert.deepEqual(fs.readFileSync(savePath),binaryBytes);
  console.log('PASS native Save As exact binary attachment bytes');
