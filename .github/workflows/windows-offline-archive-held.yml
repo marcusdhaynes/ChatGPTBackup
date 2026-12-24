@@ -1,0 +1,93 @@
+name: ChatGPTBackup Windows one-file offline archive qualification (held)
+on:
+  push:
+    branches: [verify/windows-offline-archive-held]
+    paths: ['windows-factory/**','.github/workflows/windows-offline-archive-held.yml']
+permissions:
+  contents: read
+jobs:
+  exact-windows:
+    runs-on: windows-2022
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Original synthetic engine regressions
+        run: npm test
+      - name: Stage authoritative factory assets; disable only unnecessary browser SW registration
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out='windows-factory/factory'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          foreach($f in @('index.html','styles.css','app.js','parser.worker.js','zip.js','icon.svg','manifest.webmanifest')){
+            Copy-Item -LiteralPath $f -Destination $out
+            if((Get-FileHash -Algorithm SHA256 $f).Hash -ne (Get-FileHash -Algorithm SHA256 "$out/$f").Hash){throw 'Factory source mismatch'}
+          }
+          $p=Join-Path (Resolve-Path $out) 'app.js'
+          $s=[IO.File]::ReadAllText($p)
+          $line="if('serviceWorker'in navigator&&location.protocol.startsWith('http'))window.addEventListener('load',()=>navigator.serviceWorker.register('./sw.js').catch(()=>{}));"
+          if($s.IndexOf($line) -lt 0 -or $s.IndexOf($line) -ne $s.LastIndexOf($line)){throw 'Unexpected factory source SW registration'}
+          [IO.File]::WriteAllText($p,$s.Replace($line,'// Native factory is embedded and offline; no service-worker registration.'),[Text.UTF8Encoding]::new($false))
+          $other=@('index.html','styles.css','parser.worker.js','zip.js','icon.svg','manifest.webmanifest')
+          foreach($f in $other){if((Get-FileHash $f).Hash -ne (Get-FileHash "$out/$f").Hash){throw 'Source parity failure'}}
+          Write-Host "Exact authoritative source $env:GITHUB_SHA, seven assets, one SW line disabled only"
+      - name: Build single file self-contained Windows x64 (unsigned)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          dotnet publish windows-factory/ChatGPTBackup.Windows.csproj -c Release -o "$env:RUNNER_TEMP/publish" --self-contained true
+          if($LASTEXITCODE -ne 0){throw 'Native compile/publish failed'}
+          $files=@(Get-ChildItem -File -Recurse "$env:RUNNER_TEMP/publish")
+          if($files.Count -ne 1 -or $files[0].Name -ne 'ChatGPTBackup-Windows-x64.exe'){throw "Not a one-file executable: $($files.Name -join ', ')"}
+          $solo=New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/solo"
+          Copy-Item $files[0].FullName $solo.FullName
+          $exe=Join-Path $solo.FullName 'ChatGPTBackup-Windows-x64.exe'
+          if((Get-AuthenticodeSignature $exe).Status -ne 'NotSigned'){throw 'Unexpected authenticode state'}
+          $digest=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          "SHA256 $digest; bytes $((Get-Item $exe).Length); Authenticode NotSigned; no companion files" | Tee-Object "$env:RUNNER_TEMP/evidence.txt"
+          if((Get-ChildItem $solo.FullName -File).Count -ne 1){throw 'Companion file present'}
+          Remove-Item "$env:RUNNER_TEMP/publish" -Recurse -Force
+      - name: Block fixture process external traffic; do not install runtime or use browser account
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe="$env:RUNNER_TEMP/solo/ChatGPTBackup-Windows-x64.exe"
+          $rv=Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Filter msedgewebview2.exe -Recurse -File -ErrorAction SilentlyContinue
+          if(-not $rv){throw 'Preinstalled WebView2 required; no download'}
+          $programs=@($exe)+@($rv.FullName)
+          foreach($program in $programs){New-NetFirewallRule -DisplayName ('ChatGPTBackup offline qualification '+[guid]::NewGuid()) -Direction Outbound -Action Block -Program $program -Profile Any -RemoteAddress Any | Out-Null}
+          Write-Host 'Outbound firewall blocks exact fixture EXE and preinstalled WebView2 executables. No real account or archive.'
+      - name: Qualify actual lone native EXE with synthetic local archive only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe="$env:RUNNER_TEMP/solo/ChatGPTBackup-Windows-x64.exe"
+          node windows-factory/qualify.mjs "$exe" "$env:RUNNER_TEMP" | Tee-Object -FilePath "$env:RUNNER_TEMP/evidence.txt" -Append
+          if($LASTEXITCODE -ne 0){throw 'Native runtime failed'}
+          if((Get-ChildItem "$env:RUNNER_TEMP/solo" -File).Count -ne 1){throw 'Unexpected companion file'}
+          $digest=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
+          if(-not (Select-String -Path "$env:RUNNER_TEMP/evidence.txt" -SimpleMatch "SHA256 $digest")){throw 'Exact candidate changed'}
+      - name: Hold exact successful unsigned one-file EXE and synthetic evidence only
+        uses: actions/upload-artifact@v4
+        with:
+          name: ChatGPTBackup-Windows-x64-UNSIGNED-HELD
+          path: |
+            ${{ runner.temp }}/solo/ChatGPTBackup-Windows-x64.exe
+            ${{ runner.temp }}/evidence.txt
+          retention-days: 3
+          if-no-files-found: error
+      - name: Clean synthetic test profile and firewall rules
+        if: always()
+        shell: pwsh
+        run: |
+          Get-NetFirewallRule -DisplayName 'ChatGPTBackup offline qualification *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA/Somniel/ChatGPTBackup/WindowsFactoryV1" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:RUNNER_TEMP/conversations.json" -Force -ErrorAction SilentlyContinue
