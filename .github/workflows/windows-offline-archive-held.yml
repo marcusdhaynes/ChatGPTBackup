@@ -45,6 +45,10 @@ jobs:
           $ErrorActionPreference='Stop'
           dotnet publish windows-factory/ChatGPTBackup.Windows.csproj -c Release -o "$env:RUNNER_TEMP/publish" --self-contained true
           if($LASTEXITCODE -ne 0){throw 'Native compile/publish failed'}
+          # NuGet supplies API XML documentation, not runtime dependencies. Discard only these exact known docs.
+          foreach($doc in @('Microsoft.Web.WebView2.Core.xml','Microsoft.Web.WebView2.WinForms.xml','Microsoft.Web.WebView2.Wpf.xml')){
+            Remove-Item -LiteralPath "$env:RUNNER_TEMP/publish/$doc" -Force -ErrorAction SilentlyContinue
+          }
           $files=@(Get-ChildItem -File -Recurse "$env:RUNNER_TEMP/publish")
           if($files.Count -ne 1 -or $files[0].Name -ne 'ChatGPTBackup-Windows-x64.exe'){throw "Not a one-file executable: $($files.Name -join ', ')"}
           $solo=New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/solo"
