@@ -1,7 +1,7 @@
 name: ChatGPTBackup offline passive content fixture
 on:
   push:
-    branches: [verify/offline-passive-device-split]
+    branches: [verify/offline-passive-visible-card]
 permissions:
   contents: read
   actions: read
