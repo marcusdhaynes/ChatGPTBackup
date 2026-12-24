@@ -1,0 +1,67 @@
+name: Publish exact qualified ChatGPTBackup Windows factory
+on:
+  push:
+    branches: [verify/windows-factory-release-held]
+    paths: ['.github/workflows/windows-factory-publish-exact.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  publish:
+    if: github.repository == 'marcusdhaynes/ChatGPTBackup' && github.ref == 'refs/heads/verify/windows-factory-release-held'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Revalidate exact held APK-independent runtime and original qualifications
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $audit=gh api repos/marcusdhaynes/ChatGPTBackup/actions/runs/51514217241 | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $audit.head_sha -ne '831ff4c4eb7935ff14ab503f857b349967c21583' -or $audit.conclusion -ne 'success'){throw 'Independent audit proof missing'}
+          $job=gh api repos/marcusdhaynes/ChatGPTBackup/actions/jobs/159202579314 | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $job.run_id -ne 51514217241 -or $job.conclusion -ne 'success'){throw 'Independent audit job not green'}
+          ./scripts/audit-held-windows-factory.ps1 -OutputDir "$env:RUNNER_TEMP/verified-factory"
+      - name: Publish only exact new unsigned Windows release after draft digest verification
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $repo='marcusdhaynes/ChatGPTBackup'
+          $tag='windows-factory-v1.0.0-ff05320'
+          $name='ChatGPTBackup-Windows-x64-UNSIGNED-portable.exe'
+          $exe="$env:RUNNER_TEMP/verified-factory/$name"
+          $hash='4f9350906b38685e5a4faab52483b4115e82a711fdd7e18fa4040c65288e2ed1'
+          $size=72006068
+          function AssertExact([string]$path){
+            if((Get-Item -LiteralPath $path).Length -ne $size -or (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -ne $hash -or (Get-AuthenticodeSignature -LiteralPath $path).Status -ne 'NotSigned'){throw 'Exact unsigned artifact mismatch'}
+          }
+          AssertExact $exe
+          gh release create $tag "$exe" "$exe.sha256" --repo $repo --target ff05320e823817c6dd9094910c7a08240cc7de63 --title "ChatGPTBackup Windows x64 — unsigned portable factory" --notes-file docs/ChatGPTBackup-Windows-factory-release-notes.md --draft --latest=false
+          if($LASTEXITCODE -ne 0){throw 'Draft creation failed; refuse overwrite'}
+          $draft=gh release view $tag --repo $repo --json isDraft,isPrerelease,tagName,targetCommitish,assets | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or -not $draft.isDraft -or $draft.isPrerelease -or $draft.tagName -ne $tag -or $draft.targetCommitish -ne 'ff05320e823817c6dd9094910c7a08240cc7de63'){throw 'Draft provenance mismatch'}
+          if(@($draft.assets|Where-Object {$_.name -eq $name -and $_.size -eq $size}).Count -ne 1){throw 'Draft asset mismatch'}
+          $verify=New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/draft-check"
+          gh release download $tag --repo $repo --pattern $name --dir $verify.FullName
+          if($LASTEXITCODE -ne 0){throw 'Draft re-download failed'}
+          AssertExact (Join-Path $verify.FullName $name)
+          gh release edit $tag --repo $repo --draft=false --latest=false
+          if($LASTEXITCODE -ne 0){throw 'Publish failed; inspect existing release'}
+          $public=gh release view $tag --repo $repo --json isDraft,isPrerelease,assets | ConvertFrom-Json
+          if($LASTEXITCODE -ne 0 -or $public.isDraft -or $public.isPrerelease -or @($public.assets|Where-Object {$_.name -eq $name -and $_.size -eq $size}).Count -ne 1){throw 'Public release metadata mismatch'}
+          $uri="https://github.com/$repo/releases/download/$tag/$name"
+          $out=Join-Path $env:RUNNER_TEMP 'public-verify.exe'
+          curl.exe --fail --silent --show-error --location --retry 3 --max-time 180 -o $out $uri
+          if($LASTEXITCODE -ne 0){throw 'Public download verification failed'}
+          AssertExact $out
+          Write-Host 'PASS exact qualified unsigned Windows factory public download'
+      - if: always()
+        shell: pwsh
+        run: Remove-Item "$env:RUNNER_TEMP/verified-factory","$env:RUNNER_TEMP/draft-check","$env:RUNNER_TEMP/public-verify.exe" -Recurse -Force -ErrorAction SilentlyContinue
