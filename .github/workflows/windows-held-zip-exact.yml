@@ -1,0 +1,59 @@
+name: Exact held Windows EXE ZIP, attachments and branch qualification (no rebuild)
+on:
+  push:
+    branches: [verify/windows-offline-archive-held-zip]
+    paths: ['windows-factory/qualify-zip.mjs','.github/workflows/windows-held-zip-exact.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  exact-held-zip:
+    runs-on: windows-2022
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Retrieve exact already-qualified held artifact (no rebuild)
+        uses: actions/download-artifact@v4
+        with:
+          name: ChatGPTBackup-Windows-x64-UNSIGNED-HELD
+          run-id: 51509162702
+          github-token: ${{ github.token }}
+          repository: marcusdhaynes/ChatGPTBackup
+          path: ${{ runner.temp }}/held-exact
+      - name: Verify exact lone unsigned executable and outbound isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $files=@(Get-ChildItem -LiteralPath "$env:RUNNER_TEMP/held-exact" -Recurse -File -Filter 'ChatGPTBackup-Windows-x64.exe')
+          if($files.Count -ne 1){throw 'Held exact executable absent or ambiguous'}
+          if($files[0].Length -ne 72006068 -or (Get-FileHash -Algorithm SHA256 $files[0].FullName).Hash.ToLower() -ne '4f9350906b38685e5a4faab52483b4115e82a711fdd7e18fa4040c65288e2ed1'){throw 'Exact prior candidate mismatch'}
+          if((Get-AuthenticodeSignature $files[0].FullName).Status -ne 'NotSigned'){throw 'Unexpected candidate signature'}
+          $solo=New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/solo"
+          Copy-Item $files[0].FullName $solo.FullName
+          $exe=(Get-Item "$env:RUNNER_TEMP/solo/ChatGPTBackup-Windows-x64.exe").FullName
+          if((Get-ChildItem $solo.FullName -File).Count -ne 1){throw 'Companion files'}
+          $rv=Get-ChildItem -LiteralPath "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application" -Filter msedgewebview2.exe -Recurse -File -ErrorAction SilentlyContinue
+          if(-not $rv){throw 'Preinstalled WebView2 required; no download'}
+          $programs=@($exe)+@($rv | ForEach-Object {$_.FullName})
+          foreach($program in $programs){if(-not (Test-Path -LiteralPath $program -PathType Leaf)){throw 'Firewall program missing'}; New-NetFirewallRule -DisplayName ('ChatGPTBackup offline qualification '+[guid]::NewGuid()) -Direction Outbound -Action Block -Program $program -Profile Any -RemoteAddress Any | Out-Null}
+          Write-Host 'Exact previous EXE hash and bytes verified, lone process and runtime egress firewall ready'
+      - name: Actual generated ZIP/branches/image/text/Save As/clipboard fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe="$env:RUNNER_TEMP/solo/ChatGPTBackup-Windows-x64.exe"
+          node windows-factory/qualify-zip.mjs "$exe" "$env:RUNNER_TEMP"
+          if($LASTEXITCODE -ne 0){throw 'Native ZIP fixture failed'}
+          if((Get-FileHash -Algorithm SHA256 $exe).Hash.ToLower() -ne '4f9350906b38685e5a4faab52483b4115e82a711fdd7e18fa4040c65288e2ed1'){throw 'Exact executable changed'}
+      - name: Clean disposable synthetic files and runtime profile
+        if: always()
+        shell: pwsh
+        run: |
+          Get-NetFirewallRule -DisplayName 'ChatGPTBackup offline qualification *' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+          Remove-Item "$env:LOCALAPPDATA/Somniel/ChatGPTBackup/WindowsFactoryV1" -Recurse -Force -ErrorAction SilentlyContinue
+          Remove-Item "$env:RUNNER_TEMP/synthetic-zip-qualification" -Recurse -Force -ErrorAction SilentlyContinue
