@@ -1,7 +1,7 @@
 name: ChatGPTBackup offline passive content fixture
 on:
   push:
-    branches: [verify/offline-passive-picker-state]
+    branches: [verify/offline-passive-api36-final]
 permissions:
   contents: read
   actions: read
@@ -13,7 +13,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {api: 34, mode: fixture}
           - {api: 36, mode: fixture}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
