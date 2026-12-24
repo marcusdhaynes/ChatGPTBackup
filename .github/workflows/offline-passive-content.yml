@@ -1,7 +1,7 @@
 name: ChatGPTBackup offline passive content fixture
 on:
   push:
-    branches: [verify/offline-passive-device-retry]
+    branches: [verify/offline-passive-device-split]
 permissions:
   contents: read
   actions: read
@@ -12,7 +12,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [34,36]
+        include:
+          - {api: 34, mode: fixture}
+          - {api: 36, mode: fixture}
+          - {api: 36, mode: official}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with: {persist-credentials: false}
@@ -53,4 +56,4 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: python3 android-durable/offline-device.py "$RUNNER_TEMP/official.apk" fixture-output/disposable-fixture-v1.apk fixture-output/disposable-fixture-v2.apk
+          script: python3 android-durable/offline-device.py "$RUNNER_TEMP/official.apk" fixture-output/disposable-fixture-v1.apk fixture-output/disposable-fixture-v2.apk ${{ matrix.mode }}
