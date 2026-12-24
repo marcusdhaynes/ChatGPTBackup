@@ -13,7 +13,7 @@ const records=[
 fs.writeFileSync(synthetic,JSON.stringify(records),'utf8');
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 function ps(s){return execFileSync('powershell.exe',['-NoProfile','-NonInteractive','-Command',s],{encoding:'utf8',timeout:20000}).trim();}
-let proc,ws,counter=0,pending=new Map(),events=[];
+let proc,ws,counter=0,pending=new Map(),events=[],errors=[];
 async function call(method,params={}){
  const id=++counter;
  const p=new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);reject(Error(method+' timeout'))},12000);pending.set(id,{resolve:r=>{clearTimeout(timer);resolve(r)},reject:e=>{clearTimeout(timer);reject(e)}})});
@@ -35,8 +35,8 @@ async function start(){
  await until(async()=>{try{const ts=await(await fetch('http://127.0.0.1:'+port+'/json/list',{signal:AbortSignal.timeout(1000)})).json();target=ts.find(t=>t.url===home&&t.type==='page');return !!target}catch{return false}},'native WebView2 target');
  ws=new WebSocket(target.webSocketDebuggerUrl);
  await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(Error('WebView2 CDP socket timeout')),5000);ws.addEventListener('open',()=>{clearTimeout(t);resolve()},{once:true});ws.addEventListener('error',()=>{clearTimeout(t);reject(Error('WebView2 CDP failed'))},{once:true})});
- ws.addEventListener('message',e=>{let m=JSON.parse(e.data);let p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}else if(m.method==='Network.requestWillBeSent')events.push(m.params.request.url)});
- await call('Network.enable');
+ ws.addEventListener('message',e=>{let m=JSON.parse(e.data);let p=pending.get(m.id);if(p){pending.delete(m.id);m.error?p.reject(Error(m.error.message)):p.resolve(m.result)}else if(m.method==='Network.requestWillBeSent')events.push(m.params.request.url);else if(m.method==='Runtime.exceptionThrown')errors.push(m.params.exceptionDetails?.text||'runtime exception');else if(m.method==='Log.entryAdded'&&m.params.entry.level==='error')errors.push(m.params.entry.text.slice(0,250))});
+ await call('Network.enable');await call('Runtime.enable');await call('Log.enable');
  await until(()=>evaluate("document.readyState==='complete' && !!document.querySelector('#file-input') && !document.querySelector('#welcome').hidden"),'actual archive factory startup');
  assert.equal(await evaluate('location.href'),home);
  console.log('PASS actual native process and exact factory URL');
@@ -62,7 +62,8 @@ try{
  const dom=await call('DOM.getDocument',{depth:1});const node=await call('DOM.querySelector',{nodeId:dom.root.nodeId,selector:'#file-input'});
  assert.ok(node.nodeId);
  await call('DOM.setFileInputFiles',{nodeId:node.nodeId,files:[synthetic]});
- await until(()=>evaluate("!document.querySelector('#library').hidden && document.querySelector('#total-chats').textContent==='2' && document.querySelectorAll('.result-card').length===2"),'actual local archive import/index');
+ try{await until(()=>evaluate("!document.querySelector('#library').hidden && document.querySelector('#total-chats').textContent==='2' && document.querySelectorAll('.result-card').length===2"),'actual local archive import/index')}
+ catch(e){console.log('Synthetic fixture diagnostic',JSON.stringify(await evaluate("({libraryHidden:document.querySelector('#library').hidden,count:document.querySelector('#total-chats').textContent,cards:document.querySelectorAll('.result-card').length,loading:!document.querySelector('#loading').hidden,toast:document.querySelector('#toast').textContent,fileCount:document.querySelector('#file-input').files.length})")),JSON.stringify(errors),JSON.stringify(events));throw e}
  await evaluate("document.querySelector('#search').value='Alpha marker';document.querySelector('#search').dispatchEvent(new Event('input',{bubbles:true}))");
  await until(()=>evaluate("document.querySelectorAll('.result-card').length===1 && document.querySelector('.result-card').textContent.includes('Synthetic Alpha Archive')"),'search exact synthetic record');
  await click('.result-card');
@@ -96,5 +97,5 @@ try{
 }finally{
  try{await stop()}catch{if(proc?.exitCode===null)proc.kill()}
  fs.rmSync(synthetic,{force:true});
- ps("Set-Clipboard -Value ''");
+ try{ps("Set-Clipboard -Value 'synthetic-fixture-cleaned'")}catch{}
 }
