@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Disposable API34/36 emulator only: synthetic archive, viewer and explicit SAF text export."""
+import hashlib,json,pathlib,re,subprocess,sys,tempfile,time,xml.etree.ElementTree as ET
+OFFICIAL="com.somniel.chatgptbackup.durable"
+FIXTURE=OFFICIAL+".fixture"
+ACTIVITY="com.somniel.chatgptbackup.preview.MainActivity"
+TITLE="Local fixture conversation"
+USER="Fixture local backup message alpha"
+ASSISTANT="Fixture offline answer beta"
+INPUT="conversations-fixture.json"
+OUTPUT="ChatGPTBackup-conversation.txt"
+def adb(*args,check=True):
+ return subprocess.run(["adb",*args],check=check,capture_output=True,text=True).stdout
+def nodes():
+ adb("shell","uiautomator","dump","/sdcard/chatbackup-test-ui.xml")
+ return list(ET.fromstring(adb("shell","cat","/sdcard/chatbackup-test-ui.xml")).iter("node"))
+def center(n):
+ x1,y1,x2,y2=map(int,re.findall(r"\d+",n.get("bounds","")));return str((x1+x2)//2),str((y1+y2)//2)
+def click(labels,timeout=25,required=True):
+ if isinstance(labels,str): labels=[labels]
+ until=time.monotonic()+timeout
+ while time.monotonic()<until:
+  try:
+   for n in nodes():
+    if n.get("text") in labels or n.get("content-desc") in labels:
+     adb("shell","input","tap",*center(n));return True
+  except (subprocess.CalledProcessError,ET.ParseError,ValueError): pass
+  time.sleep(.5)
+ if required: raise AssertionError("UI control not found: "+str(labels))
+ return False
+def wait_text(label,timeout=35):
+ until=time.monotonic()+timeout
+ while time.monotonic()<until:
+  try:
+   if any(label in (n.get("text") or "") or label in (n.get("content-desc") or "") for n in nodes()):return
+  except (subprocess.CalledProcessError,ET.ParseError,ValueError):pass
+  time.sleep(.5)
+ raise AssertionError("Missing UI text "+label)
+def choose_file():
+ if click(INPUT,timeout=5,required=False):return
+ def root_file():
+  if click(INPUT,timeout=2,required=False):return True
+  for label in ["Downloads","Download"]:
+   if click(label,timeout=2,required=False) and click(INPUT,timeout=4,required=False):return True
+  return False
+ if root_file():return
+ for label in ["Show roots","Open navigation drawer","Navigate up","Browse"]:
+  if click(label,timeout=2,required=False) and root_file():return
+ for n in nodes():
+  if n.get("class") not in ["android.widget.ImageButton","android.widget.Button","android.widget.ImageView"]:continue
+  if not n.get("package","").endswith("documentsui"):continue
+  try:x,y=map(int,center(n))
+  except ValueError:continue
+  if x<250 and y<550:
+   adb("shell","input","tap",*center(n))
+   if root_file():return
+ adb("shell","input","swipe","10","900","650","900","350")
+ if root_file():return
+ raise AssertionError("System document picker could not select synthetic fixture")
+def import_and_view(pkg):
+ assert "Status: ok" in adb("shell","am","start","-W","-n",pkg+"/"+ACTIVITY)
+ click(["Open ZIP / File","Open an archive","Choose an archive to import"])
+ choose_file()
+ click(["Open","Select"],timeout=3,required=False)
+ wait_text(TITLE)
+ click(TITLE)
+ wait_text(ASSISTANT)
+ wait_text(USER)
+def first(pkg):
+ m=re.search(r"firstInstallTime=([^\n]+)",adb("shell","dumpsys","package",pkg))
+ assert m,"missing install time";return m.group(1).strip()
+def saved_file():
+ until=time.monotonic()+25
+ while time.monotonic()<until:
+  if subprocess.run(["adb","shell","test","-s","/sdcard/Download/"+OUTPUT],capture_output=True).returncode==0:return
+  time.sleep(.5)
+ raise AssertionError("Native local output absent")
+def sha(b):return hashlib.sha256(b).hexdigest()
+assert len(sys.argv)==4,"usage: device.py official.apk fixture-v1.apk fixture-v2.apk"
+assert adb("get-serialno").strip().startswith("emulator-") and adb("shell","getprop","ro.kernel.qemu").strip()=="1"
+for p in [OFFICIAL,FIXTURE]:assert "package:" not in adb("shell","pm","path",p,check=False),"Need clean emulator"
+adb("shell","cmd","connectivity","airplane-mode","enable");adb("shell","svc","wifi","disable");adb("shell","svc","data","disable")
+assert adb("shell","settings","get","global","airplane_mode_on").strip()=="1"
+assert adb("shell","settings","get","global","wifi_on").strip()=="0"
+fixture=json.dumps([{"id":"never-real-fixture","title":TITLE,"messages":[{"role":"user","content":{"parts":[USER]}},{"role":"assistant","content":{"parts":[ASSISTANT]}}]}]).encode()
+with tempfile.TemporaryDirectory() as td:
+ source=pathlib.Path(td)/INPUT;source.write_bytes(fixture)
+ adb("shell","mkdir","-p","/sdcard/Download")
+ adb("push",str(source),"/sdcard/Download/"+INPUT)
+ adb("shell","am","broadcast","-a","android.intent.action.MEDIA_SCANNER_SCAN_FILE","-d","file:///sdcard/Download/"+INPUT,check=False)
+ assert "Success" in adb("install",sys.argv[1]);import_and_view(OFFICIAL)
+ print("PASS exact official v23 synthetic archive import and conversation view offline")
+ adb("shell","am","force-stop",OFFICIAL)
+ assert "Success" in adb("install",sys.argv[2]);original=first(FIXTURE);import_and_view(FIXTURE)
+ adb("shell","run-as",FIXTURE,"sh","-c","mkdir -p files; echo retained-synthetic > files/test-marker")
+ adb("shell","am","force-stop",FIXTURE)
+ assert "Success" in adb("install","-r",sys.argv[3])
+ assert first(FIXTURE)==original,"fixture firstInstallTime changed"
+ assert adb("shell","run-as",FIXTURE,"cat","files/test-marker").strip()=="retained-synthetic"
+ original_check=pathlib.Path(td)/"original-check.json";adb("pull","/sdcard/Download/"+INPUT,str(original_check))
+ assert original_check.read_bytes()==fixture
+ import_and_view(FIXTURE)
+ click("Save conversation as local text")
+ click(["Save","SAVE"],timeout=25)
+ saved_file()
+ out=pathlib.Path(td)/OUTPUT;adb("pull","/sdcard/Download/"+OUTPUT,str(out))
+ expected=(TITLE+"\n\n[user]\n"+USER+"\n\n[assistant]\n"+ASSISTANT+"\n\n").encode()
+ assert out.read_bytes()==expected,"fixture export mismatch"
+ assert "SAF text export complete" in adb("logcat","-d","-s","ArchiveLocalExport:I","*:S")
+ assert adb("shell","settings","get","global","airplane_mode_on").strip()=="1"
+ assert adb("shell","settings","get","global","wifi_on").strip()=="0"
+ print("PASS disposable same-key v1→v2 preserved private synthetic marker, original archive, import/view and explicit local SAF text export; expected_sha256="+sha(expected)+" actual_sha256="+sha(out.read_bytes()))
